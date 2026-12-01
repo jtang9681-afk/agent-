@@ -128,7 +128,7 @@ public class HeartHarborProperties {
         /** 本地模型服务地址。 */
         private String baseUrl = "http://localhost:11434";
         /** HeartHarbor 项目模型名称。 */
-        private String model = "heartharbor-qwen2.5-7b-ft:latest";
+        private String model = "qwen2.5:7b";
 
         public String getBaseUrl() {
             return baseUrl;

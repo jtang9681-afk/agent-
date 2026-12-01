@@ -5,7 +5,7 @@ const state = {
   },
   sessionId: null,
   sending: false,
-  modelName: "heartharbor-qwen2.5-7b-ft:latest",
+  modelName: "qwen2.5:7b",
   isAdmin: false
 };
 
@@ -298,14 +298,13 @@ function actionLabel(action) {
     ROUTE_INTENT: "意图路由",
     RETRIEVE_KNOWLEDGE: "知识检索",
     ASSESS_RISK: "风险评估",
-    PLAN_RESPONSE: "回复规划"
+    PLAN_RESPONSE: "回复规划",
+    REVIEW_RESPONSE: "安全审核",
+    REVISE_RESPONSE: "修订提案"
   }[action] || action || "执行";
 }
 
 function displayModelName(model) {
-  if ((model || "").toLowerCase().includes("heartharbor-qwen2.5-7b-ft")) {
-    return "微调后的 Qwen2.5-7B";
-  }
   return model || "Qwen2.5-7B";
 }
 

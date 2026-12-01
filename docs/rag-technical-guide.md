@@ -758,7 +758,7 @@ aiClient.stream(prepared.messages())
 默认情况下：
 
 - 数据库：H2 文件库 `./data/heartharbor`
-- 生成模型：Ollama，模型 `heartharbor-qwen2.5-7b-ft:latest`
+- 生成模型：Ollama，模型 `qwen2.5:7b`
 - Chroma：默认启用，但服务不可用时会降级
 - Embedding：未设置 `OPENAI_API_KEY` 时不启用本地 embedding
 
@@ -824,7 +824,7 @@ src/main/resources/rag-eval/heartharbor-rag-eval.json
 SPRING_MAIN_WEB_APPLICATION_TYPE=none \
 AI_PROVIDER=ollama \
 OLLAMA_BASE_URL=http://localhost:11434 \
-OLLAMA_MODEL=heartharbor-qwen2.5-7b-ft:latest \
+OLLAMA_MODEL=qwen2.5:7b \
 USE_CHROMA=false \
 RAG_EVAL_ENABLED=true \
 RAG_EVAL_EXIT_AFTER_RUN=true \

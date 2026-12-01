@@ -8,7 +8,7 @@ HeartHarbor 是一个面向校园心理健康场景的智能体系统。项目�
 
 在代码实现上，`AgentRuntimeService` 是多 Agent loop 的调度中心。它把 `MemoryAgent`、`SupervisorAgent`、`KnowledgeAgent`、`RiskGuardianAgent`、`CompanionAgent` 和 `CounselorAgent` 放入固定顺序，并通过 `AgentContext` 传递上下文状态。每个 Agent 通过 `supports(context)` 判断自己是否应该执行，通过 `act(context)` 完成本步任务，再返回 `AgentDecision`。整个 loop 最多执行 8 步，避免心理安全场景中出现不可控的无限循环。
 
-项目中的多 Agent 协作不是简单的多模型堆叠。多个 Agent 可以共用同一个项目微调模型，但它们的 prompt、职责和工具权限不同。MemoryAgent 只负责准备记忆，SupervisorAgent 只负责路由，KnowledgeAgent 只在咨询和风险场景下检索知识，RiskGuardianAgent 只负责后台风险判断，最终回复则由 CompanionAgent 或 CounselorAgent 接手。
+项目中的多 Agent 协作不是简单的多模型堆叠。多个 Agent 可以共用同一个底层大模型客户端，但它们的 prompt、职责和工具权限不同。MemoryAgent 只负责准备记忆，SupervisorAgent 只负责路由，KnowledgeAgent 只在咨询和风险场景下检索知识，RiskGuardianAgent 负责后台风险判断，SafetyAgent 负责回复安全审核，最终回复则由 CompanionAgent 或 CounselorAgent 接手。
 
 普通聊天会走轻量路径：MemoryAgent 读取上下文，SupervisorAgent 判断为 CHAT，随后 CompanionAgent 直接规划普通回复。咨询和风险输入会走更完整的路径：KnowledgeAgent 改写检索 query 并执行 RAG，RiskGuardianAgent 结合词库、模型 JSON 和关键词兜底做后台评估，CounselorAgent 再把记忆、知识库命中和风险守护结果组合成回复策略。高风险场景还会生成报告，写入 Excel，并按配置触发预警。
 
@@ -254,7 +254,7 @@ HeartHarbor 把 Agent 协作过程保存为运行轨迹。`AgentRunTraceService.
 
 ### 与模型的关系：多个 Agent 不等于多个模型
 
-本项目里的多个 Agent 可以共享同一个大模型客户端。默认配置使用 Ollama，模型名是 `heartharbor-qwen2.5-7b-ft:latest`；也可以通过配置切换到 OpenAI 兼容接口。项目内部通过 `AiClient` 抽象模型调用，`SpringAiChatClient` 再把内部的 `AiMessage` 转成 Spring AI 的 `SystemMessage`、`UserMessage` 和 `AssistantMessage`。
+本项目里的多个 Agent 可以共享同一个大模型客户端。默认通过 OpenAI 兼容接口接入大模型，也可以按需切换为标准 Ollama 模型（如 `qwen2.5:7b`）。项目内部通过 `AiClient` 抽象模型调用，`SpringAiChatClient` 再把内部的 `AiMessage` 转成 Spring AI 的 `SystemMessage`、`UserMessage` 和 `AssistantMessage`。
 
 所以，多 Agent 的差异主要来自职责、上下文和 prompt，而不是一定要部署多个模型。
 

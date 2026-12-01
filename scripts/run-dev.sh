@@ -11,7 +11,7 @@ fi
 OLLAMA_BIN="${OLLAMA_BIN:-$DEFAULT_OLLAMA_BIN}"
 OLLAMA_HOST="${OLLAMA_HOST:-127.0.0.1:11434}"
 OLLAMA_BASE_URL="${OLLAMA_BASE_URL:-http://127.0.0.1:11434}"
-OLLAMA_MODEL="${OLLAMA_MODEL:-heartharbor-qwen2.5-7b-ft:latest}"
+OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:7b}"
 if [ -z "${JAVA_HOME:-}" ] && [ -d "$ROOT_DIR/.tools/amazon-corretto-17.jdk/Contents/Home" ]; then
   export JAVA_HOME="$ROOT_DIR/.tools/amazon-corretto-17.jdk/Contents/Home"
 fi
@@ -54,13 +54,8 @@ if ! curl -fsS "$OLLAMA_BASE_URL/api/tags" >/dev/null 2>&1; then
 fi
 
 if ! "$OLLAMA_BIN" list | awk 'NR > 1 {print $1}' | grep -qx "$OLLAMA_MODEL"; then
-  if [ "$OLLAMA_MODEL" = "heartharbor-qwen2.5-7b-ft:latest" ] && [ -f "$ROOT_DIR/models/heartharbor-qwen2.5-7b-ft/Modelfile" ]; then
-    echo "Creating heartharbor-qwen2.5-7b-ft:latest from models/heartharbor-qwen2.5-7b-ft/Modelfile ..."
-    "$OLLAMA_BIN" create heartharbor-qwen2.5-7b-ft:latest -f "$ROOT_DIR/models/heartharbor-qwen2.5-7b-ft/Modelfile"
-  else
-    echo "Pulling $OLLAMA_MODEL ..."
-    "$OLLAMA_BIN" pull "$OLLAMA_MODEL"
-  fi
+  echo "Pulling $OLLAMA_MODEL ..."
+  "$OLLAMA_BIN" pull "$OLLAMA_MODEL"
 fi
 
 AI_PROVIDER=ollama \

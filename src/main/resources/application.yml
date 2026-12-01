@@ -92,7 +92,7 @@ heartharbor:
     max-tokens: ${AI_MAX_TOKENS:512}
     ollama:
       base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
-      model: ${OLLAMA_MODEL:heartharbor-qwen2.5-7b-ft:latest}
+      model: ${OLLAMA_MODEL:qwen2.5:7b}
     openai:
       base-url: https://api.deepseek.com
       model: deepseek-flash
