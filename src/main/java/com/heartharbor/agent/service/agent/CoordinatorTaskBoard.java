@@ -77,14 +77,18 @@ final class CoordinatorTaskBoard {
             }
             case "retrieve_knowledge" -> add("assess_risk", AgentName.RISK_GUARDIAN_AGENT, completed.id());
             case "assess_risk" -> add("plan_response", AgentName.COUNSELOR_AGENT, completed.id());
-            case "plan_response" -> add("review_response", AgentName.RISK_GUARDIAN_AGENT, completed.id());
+            case "plan_response" -> add("review_response", AgentName.SAFETY_AGENT, completed.id());
             case "review_response" -> {
                 if (context.responseReviewedForCurrentArtifact()) {
                     status = "ACCEPTED";
+                } else if (context.revisionRequested()) {
+                    status = "REVISION_REQUESTED";
+                    addVersioned("revise_response", context.responseAgent(), context.revisionCount(), completed.id());
                 } else {
                     status = "REJECTED";
                 }
             }
+            case "revise_response" -> addVersioned("review_response", AgentName.SAFETY_AGENT, context.revisionCount(), completed.id());
             default -> throw new IllegalStateException("Unknown coordinator task kind: " + completed.kind());
         }
         return this;
@@ -110,6 +114,21 @@ final class CoordinatorTaskBoard {
         if (!exists) {
             tasks.add(new CoordinatorTask(
                     kind + ":" + UUID.randomUUID().toString().substring(0, 8),
+                    kind,
+                    owner,
+                    List.of(dependencies),
+                    CoordinatorTask.Status.OPEN,
+                    "",
+                    ""));
+        }
+    }
+
+    private void addVersioned(String kind, AgentName owner, int version, String... dependencies) {
+        String prefix = kind + ":v" + version + ":";
+        boolean exists = tasks.stream().anyMatch(task -> task.id().startsWith(prefix));
+        if (!exists) {
+            tasks.add(new CoordinatorTask(
+                    prefix + UUID.randomUUID().toString().substring(0, 8),
                     kind,
                     owner,
                     List.of(dependencies),

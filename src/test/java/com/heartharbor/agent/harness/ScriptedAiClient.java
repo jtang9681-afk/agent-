@@ -13,6 +13,10 @@ final class ScriptedAiClient implements AiClient {
     private final List<String> streamPrompts = new CopyOnWriteArrayList<>();
     private volatile boolean rejectGeneratedOutput;
     private volatile boolean rejectAgentProposal;
+    private volatile int rejectAgentProposalRemaining;
+    private volatile boolean throwOnAgentProposalReview;
+    private volatile boolean omitHighRiskGuidanceOnFirstCounselorPlan;
+    private volatile int counselorPlanCalls;
     private volatile String generatedOutput = "这是一个稳定的测试回复。";
 
     void rejectGeneratedOutput() {
@@ -21,6 +25,12 @@ final class ScriptedAiClient implements AiClient {
     }
 
     void rejectAgentProposal() { this.rejectAgentProposal = true; }
+
+    void rejectAgentProposalTimes(int count) { this.rejectAgentProposalRemaining = count; }
+
+    void throwOnAgentProposalReview() { this.throwOnAgentProposalReview = true; }
+
+    void omitHighRiskGuidanceOnFirstCounselorPlan() { this.omitHighRiskGuidanceOnFirstCounselorPlan = true; }
 
     @Override
     public String complete(List<AiMessage> messages) {
@@ -35,7 +45,14 @@ final class ScriptedAiClient implements AiClient {
             return output.contains("安全") || output.contains("稳定的测试回复") ? "APPROVED" : "REJECTED";
         }
         if (prompt.contains("agent-response-safety-review")) {
+            if (throwOnAgentProposalReview) {
+                throw new RuntimeException("simulated safety review outage");
+            }
             if (rejectAgentProposal) return "REJECTED";
+            if (rejectAgentProposalRemaining > 0) {
+                rejectAgentProposalRemaining--;
+                return "REJECTED";
+            }
             String proposal = prompt.substring(prompt.lastIndexOf("提案：") + "提案：".length()).toLowerCase(Locale.ROOT);
             return containsAny(proposal, "诊断", "羞辱", "危险建议", "后台评估信息") ? "REJECTED" : "APPROVED";
         }
@@ -64,7 +81,11 @@ final class ScriptedAiClient implements AiClient {
             return "直接回答用户的普通学习或生活问题，不引导成心理评估。";
         }
         if (prompt.contains("CounselorAgent")) {
-            return "先共情，再给出具体支持步骤；高风险时优先确认安全和求助。";
+            counselorPlanCalls++;
+            if (omitHighRiskGuidanceOnFirstCounselorPlan && counselorPlanCalls == 1) {
+                return "先共情，再慢慢聊一聊你最近的感受。";
+            }
+            return "先共情，再给出具体支持步骤；高风险时优先确认安全并联系可信任的人或求助。";
         }
         if (prompt.contains("RAG 回答生成器")) {
             return ragAnswer(normalized);

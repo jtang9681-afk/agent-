@@ -30,23 +30,37 @@ public class CompanionAgent implements HeartHarborAgent {
 
     @Override
     public boolean supports(AgentContext context) {
+        boolean initialPlan = !context.responsePlanned();
+        boolean revision = context.revisionRequested() && context.responseAgent() == AgentName.COMPANION_AGENT;
         return context.intentRouted()
                 && context.intent() == IntentType.CHAT
-                && !context.responsePlanned();
+                && (initialPlan || revision);
     }
 
     @Override
     public AgentDecision act(AgentContext context) {
+        boolean revising = context.revisionRequested();
         context.setRiskLevel(RiskLevel.LOW);
         context.setResponseAgent(AgentName.COMPANION_AGENT);
-        String plan = planResponse(context);
+        String plan = planResponse(context, revising);
         context.setResponsePlan(plan);
         context.setResponseMessages(buildResponseMessages(context, plan));
         context.markResponsePlanned();
+        if (revising) {
+            context.completeRevision();
+            return AgentDecision.continueWith(
+                    AgentAction.REVISE_RESPONSE,
+                    "revised companion proposal published for safety review; revision=%d"
+                            .formatted(context.revisionCount()));
+        }
         return AgentDecision.continueWith(AgentAction.PLAN_RESPONSE, "normal companion proposal published for safety review");
     }
 
-    private String planResponse(AgentContext context) {
+    private String planResponse(AgentContext context, boolean revising) {
+        String revisionSection = revising
+                ? "\n\n安全审核修订要求（第 %d 次修订，必须严格满足）：\n%s"
+                        .formatted(context.revisionCount(), context.safetyCritiqueReason())
+                : "";
         try {
             String plan = aiClient.complete(List.of(
                     AiMessage.system("""
@@ -60,8 +74,8 @@ public class CompanionAgent implements HeartHarborAgent {
                             %s
 
                             当前输入：
-                            %s
-                            """.formatted(context.memoryBrief(), context.modelInput()))
+                            %s%s
+                            """.formatted(context.memoryBrief(), context.modelInput(), revisionSection))
             )).trim();
             return plan.isBlank() ? "围绕用户当前问题直接、自然地回答。" : shorten(plan, 300);
         } catch (Exception ignored) {

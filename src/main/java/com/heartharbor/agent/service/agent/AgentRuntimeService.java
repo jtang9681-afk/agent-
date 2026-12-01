@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class AgentRuntimeService {
 
-    private static final int MAX_ROUNDS = 8;
+    private static final int MAX_ROUNDS = 12;
 
     private final List<HeartHarborAgent> agents;
 
@@ -23,6 +23,7 @@ public class AgentRuntimeService {
             SupervisorAgent supervisorAgent,
             KnowledgeAgent knowledgeAgent,
             RiskGuardianAgent riskGuardianAgent,
+            SafetyAgent safetyAgent,
             CompanionAgent companionAgent,
             CounselorAgent counselorAgent
     ) {
@@ -32,6 +33,7 @@ public class AgentRuntimeService {
                 supervisorAgent,
                 knowledgeAgent,
                 riskGuardianAgent,
+                safetyAgent,
                 companionAgent,
                 counselorAgent);
     }

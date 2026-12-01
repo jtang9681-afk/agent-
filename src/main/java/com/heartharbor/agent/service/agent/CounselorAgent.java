@@ -31,24 +31,38 @@ public class CounselorAgent implements HeartHarborAgent {
 
     @Override
     public boolean supports(AgentContext context) {
+        boolean initialPlan = !context.responsePlanned();
+        boolean revision = context.revisionRequested() && context.responseAgent() == AgentName.COUNSELOR_AGENT;
         return context.riskAssessed()
                 && context.intent() != IntentType.CHAT
-                && !context.responsePlanned();
+                && (initialPlan || revision);
     }
 
     @Override
     public AgentDecision act(AgentContext context) {
+        boolean revising = context.revisionRequested();
         context.setResponseAgent(AgentName.COUNSELOR_AGENT);
-        String plan = planResponse(context);
+        String plan = planResponse(context, revising);
         context.setResponsePlan(plan);
         context.setResponseMessages(buildResponseMessages(context, plan));
         context.markResponsePlanned();
+        if (revising) {
+            context.completeRevision();
+            return AgentDecision.continueWith(
+                    AgentAction.REVISE_RESPONSE,
+                    "revised support response proposal published for safety review; revision=%d"
+                            .formatted(context.revisionCount()));
+        }
         return AgentDecision.continueWith(
                 AgentAction.PLAN_RESPONSE,
                 "support response proposal published for safety review with risk=%s".formatted(context.riskLevel()));
     }
 
-    private String planResponse(AgentContext context) {
+    private String planResponse(AgentContext context, boolean revising) {
+        String revisionSection = revising
+                ? "\n\n安全审核修订要求（第 %d 次修订，必须严格满足）：\n%s"
+                        .formatted(context.revisionCount(), context.safetyCritiqueReason())
+                : "";
         try {
             String plan = aiClient.complete(List.of(
                     AiMessage.system("""
@@ -74,13 +88,14 @@ public class CounselorAgent implements HeartHarborAgent {
                             %s
 
                             知识库命中：
-                            %s
+                            %s%s
                             """.formatted(
                             context.memoryBrief(),
                             context.modelInput(),
                             context.assessment() == null ? "无" : context.assessment().summary(),
                             context.knowledgeQuery(),
-                            formatKnowledge(context)))
+                            formatKnowledge(context),
+                            revisionSection))
             )).trim();
             return plan.isBlank() ? "先共情，再给出具体支持步骤；高风险时优先安全。" : shorten(plan, 500);
         } catch (Exception ignored) {

@@ -45,6 +45,10 @@ public class AgentContext {
     private String reviewedResponseArtifactId;
     private CollaborationBlackboard.Artifact responseArtifact;
     private boolean safetyReviewAccepted;
+    private int revisionCount;
+    private int maxRevisions = 2;
+    private boolean revisionRequested;
+    private String safetyCritiqueReason = "";
     private String coordinatorStatus = "RUNNING";
     private List<String> scheduledTasks = List.of();
     private boolean budgetExhausted;
@@ -227,8 +231,49 @@ public class AgentContext {
     public void reviewResponse(boolean accepted) {
         this.reviewedResponseArtifactId = responseArtifactId;
         this.safetyReviewAccepted = accepted;
+        if (accepted) {
+            this.revisionRequested = false;
+        }
         blackboard.record(accepted ? "SAFETY_APPROVED" : "SAFETY_REJECTED", responseArtifactId,
-                AgentName.RISK_GUARDIAN_AGENT);
+                AgentName.SAFETY_AGENT);
+    }
+
+    public int revisionCount() {
+        return revisionCount;
+    }
+
+    public int maxRevisions() {
+        return maxRevisions;
+    }
+
+    public void setMaxRevisions(int maxRevisions) {
+        this.maxRevisions = Math.max(0, maxRevisions);
+    }
+
+    public boolean canRevise() {
+        return revisionCount < maxRevisions;
+    }
+
+    public boolean revisionRequested() {
+        return revisionRequested;
+    }
+
+    public String safetyCritiqueReason() {
+        return safetyCritiqueReason;
+    }
+
+    public void requestRevision(String sanitizedReason) {
+        this.reviewedResponseArtifactId = responseArtifactId;
+        this.safetyReviewAccepted = false;
+        this.revisionRequested = true;
+        this.safetyCritiqueReason = sanitizedReason == null ? "" : sanitizedReason;
+        this.revisionCount++;
+        blackboard.record("SAFETY_REVISION_REQUESTED",
+                responseArtifactId + ":" + this.revisionCount, AgentName.SAFETY_AGENT);
+    }
+
+    public void completeRevision() {
+        this.revisionRequested = false;
     }
 
     public boolean responseReviewedForCurrentArtifact() {
@@ -248,8 +293,9 @@ public class AgentContext {
                 AiMessage.user(fallback));
         this.responseArtifactId = UUID.randomUUID().toString();
         this.responseArtifact = blackboard.publish(
-                responseArtifactId, "safe_fallback_response", fallback, AgentName.RISK_GUARDIAN_AGENT);
+                responseArtifactId, "safe_fallback_response", fallback, AgentName.SAFETY_AGENT);
         this.responsePlanned = true;
+        this.revisionRequested = false;
     }
 
     public void setCoordinatorStatus(String coordinatorStatus) {

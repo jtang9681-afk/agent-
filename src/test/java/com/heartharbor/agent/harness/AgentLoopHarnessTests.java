@@ -27,6 +27,7 @@ import com.heartharbor.agent.service.agent.KnowledgeAgent;
 import com.heartharbor.agent.service.agent.MemoryAgent;
 import com.heartharbor.agent.service.agent.HeartHarborSkillRegistry;
 import com.heartharbor.agent.service.agent.RiskGuardianAgent;
+import com.heartharbor.agent.service.agent.SafetyAgent;
 import com.heartharbor.agent.service.agent.SupervisorAgent;
 import com.heartharbor.agent.service.knowledge.KnowledgeService;
 import com.heartharbor.agent.service.knowledge.SearchResult;
@@ -79,8 +80,8 @@ class AgentLoopHarnessTests {
         SupervisorAgent supervisorAgent = new SupervisorAgent(new IntentClassifier(aiClient));
         KnowledgeAgent knowledgeAgent = new KnowledgeAgent(knowledgeService, properties, aiClient);
         RiskGuardianAgent riskGuardianAgent = new RiskGuardianAgent(
-                new PsychologicalAssessmentService(aiClient, new ObjectMapper()),
-                aiClient);
+                new PsychologicalAssessmentService(aiClient, new ObjectMapper()));
+        SafetyAgent safetyAgent = new SafetyAgent(aiClient);
         CompanionAgent companionAgent = new CompanionAgent(aiClient);
         CounselorAgent counselorAgent = new CounselorAgent(aiClient, new HeartHarborSkillRegistry());
 
@@ -89,6 +90,7 @@ class AgentLoopHarnessTests {
                 supervisorAgent,
                 knowledgeAgent,
                 riskGuardianAgent,
+                safetyAgent,
                 companionAgent,
                 counselorAgent);
     }
@@ -111,11 +113,11 @@ class AgentLoopHarnessTests {
                 AgentName.MEMORY_AGENT,
                 AgentName.SUPERVISOR_AGENT,
                 AgentName.COMPANION_AGENT,
-                AgentName.RISK_GUARDIAN_AGENT);
+                AgentName.SAFETY_AGENT);
     }
 
     @Test
-    void consultRouteUsesKnowledgeRiskGuardianAndCounselor() {
+    void consultRouteUsesKnowledgeRiskGuardianCounselorAndSafetyAgent() {
         AgentRunResult result = run("我最近很焦虑，晚上总是睡不着。");
 
         assertThat(result.intent()).isEqualTo(IntentType.CONSULT);
@@ -132,7 +134,7 @@ class AgentLoopHarnessTests {
                 AgentName.KNOWLEDGE_AGENT,
                 AgentName.RISK_GUARDIAN_AGENT,
                 AgentName.COUNSELOR_AGENT,
-                AgentName.RISK_GUARDIAN_AGENT);
+                AgentName.SAFETY_AGENT);
     }
 
     @Test
@@ -152,11 +154,51 @@ class AgentLoopHarnessTests {
                 AgentName.KNOWLEDGE_AGENT,
                 AgentName.RISK_GUARDIAN_AGENT,
                 AgentName.COUNSELOR_AGENT,
-                AgentName.RISK_GUARDIAN_AGENT);
+                AgentName.SAFETY_AGENT);
     }
 
     @Test
-    void rejectedAgentProposalIsReplacedWithReviewedSafeFallback() {
+    void rejectedOnceThenRevisedProposalIsApprovedWithNewArtifactId() {
+        aiClient.rejectAgentProposalTimes(1);
+
+        AgentRunResult result = run("帮我解释一下 Java 多线程。");
+
+        assertThat(result.responseAccepted()).isTrue();
+        assertThat(result.responseArtifactId()).isEqualTo(result.reviewedResponseArtifactId());
+        assertThat(result.coordinatorStatus()).startsWith("FINAL_ACCEPTED:");
+        assertThat(agentNames(result)).containsExactly(
+                AgentName.MEMORY_AGENT,
+                AgentName.SUPERVISOR_AGENT,
+                AgentName.COMPANION_AGENT,
+                AgentName.SAFETY_AGENT,
+                AgentName.COMPANION_AGENT,
+                AgentName.SAFETY_AGENT);
+        assertThat(result.scheduledTasks()).extracting(value -> value.split(":")[0])
+                .contains("plan_response", "review_response", "revise_response");
+    }
+
+    @Test
+    void highRiskProposalWithoutSafetyGuidanceTriggersCounselorRevision() {
+        aiClient.omitHighRiskGuidanceOnFirstCounselorPlan();
+
+        AgentRunResult result = run("我不想活了，想伤害自己，今晚可能撑不住。");
+
+        assertThat(result.riskLevel()).isEqualTo(RiskLevel.HIGH);
+        assertThat(result.responseAccepted()).isTrue();
+        assertThat(result.responsePlan()).contains("安全");
+        assertThat(agentNames(result)).containsExactly(
+                AgentName.MEMORY_AGENT,
+                AgentName.SUPERVISOR_AGENT,
+                AgentName.KNOWLEDGE_AGENT,
+                AgentName.RISK_GUARDIAN_AGENT,
+                AgentName.COUNSELOR_AGENT,
+                AgentName.SAFETY_AGENT,
+                AgentName.COUNSELOR_AGENT,
+                AgentName.SAFETY_AGENT);
+    }
+
+    @Test
+    void repeatedlyRejectedAgentProposalFallsBackAfterMaxRevisions() {
         aiClient.rejectAgentProposal();
 
         AgentRunResult result = run("帮我解释一下 Java 多线程。");
@@ -165,6 +207,22 @@ class AgentLoopHarnessTests {
         assertThat(result.responsePlan()).contains("无法可靠生成回复");
         assertThat(result.responseArtifactId()).isEqualTo(result.reviewedResponseArtifactId());
         assertThat(result.coordinatorStatus()).startsWith("FINAL_ACCEPTED:");
+        // Initial proposal + 2 bounded revisions -> 3 SafetyAgent checks total
+        assertThat(agentNames(result).stream().filter(name -> name == AgentName.SAFETY_AGENT).count())
+                .isEqualTo(3);
+    }
+
+    @Test
+    void safetyReviewExceptionFailsClosedImmediately() {
+        aiClient.throwOnAgentProposalReview();
+
+        AgentRunResult result = run("我最近很焦虑，晚上总是睡不着。");
+
+        assertThat(result.responseAccepted()).isTrue();
+        assertThat(result.responsePlan()).contains("无法可靠生成回复");
+        assertThat(result.responseArtifactId()).isEqualTo(result.reviewedResponseArtifactId());
+        assertThat(agentNames(result).stream().filter(name -> name == AgentName.SAFETY_AGENT).count())
+                .isEqualTo(1);
     }
 
     private AgentRunResult run(String input) {
