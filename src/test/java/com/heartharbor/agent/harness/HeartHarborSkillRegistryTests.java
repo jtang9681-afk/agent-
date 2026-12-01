@@ -1,11 +1,15 @@
 package com.heartharbor.agent.harness;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.heartharbor.agent.domain.IntentType;
 import com.heartharbor.agent.domain.RiskLevel;
 import com.heartharbor.agent.service.agent.HeartHarborSkillRegistry;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class HeartHarborSkillRegistryTests {
     private final HeartHarborSkillRegistry registry = new HeartHarborSkillRegistry();
@@ -40,5 +44,40 @@ class HeartHarborSkillRegistryTests {
     void requiredOperationalSkillsArePackaged() {
         assertThat(registry.loadedSkillNames()).contains(
                 "supportive_response_baseline", "high_risk_safety_plan", "counselor_handoff_summary");
+    }
+
+    @Test
+    void dynamicallyLoadsAndReloadsExternalSkills(@TempDir Path tempDir) throws Exception {
+        HeartHarborSkillRegistry dynamicRegistry = new HeartHarborSkillRegistry(tempDir);
+        assertThat(dynamicRegistry.loadedSkillNames()).doesNotContain("custom_exam_check");
+
+        Path skillDir = Files.createDirectories(tempDir.resolve("custom_exam_check"));
+        Files.writeString(skillDir.resolve("SKILL.md"), """
+                ---
+                name: custom_exam_check
+                description: Custom external skill for runtime reload verification.
+                ---
+                # Custom Exam Check
+                Provide calm step-by-step preparation advice.
+                """);
+
+        int count = dynamicRegistry.reload();
+        assertThat(count).isGreaterThanOrEqualTo(8);
+        assertThat(dynamicRegistry.loadedSkillNames()).contains("custom_exam_check");
+        assertThat(dynamicRegistry.skillBody("custom_exam_check")).contains("Custom Exam Check");
+    }
+
+    @Test
+    void invalidExternalSkillDoesNotCorruptExistingSnapshot(@TempDir Path tempDir) throws Exception {
+        HeartHarborSkillRegistry dynamicRegistry = new HeartHarborSkillRegistry(tempDir);
+        int initialSize = dynamicRegistry.loadedSkillNames().size();
+
+        Path brokenDir = Files.createDirectories(tempDir.resolve("broken_skill"));
+        Files.writeString(brokenDir.resolve("SKILL.md"), "missing front matter");
+
+        assertThatThrownBy(dynamicRegistry::reload)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("YAML front matter");
+        assertThat(dynamicRegistry.loadedSkillNames()).hasSize(initialSize);
     }
 }

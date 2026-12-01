@@ -4,26 +4,60 @@ import com.heartharbor.agent.domain.IntentType;
 import com.heartharbor.agent.domain.RiskLevel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
 
-/** Loads and selects trusted, classpath-packaged SKILL.md instructions. */
+/**
+ * 动态加载并校验 SKILL.md 业务技能指令。
+ *
+ * <p>默认加载 classpath 打包技能；当配置了外部技能目录时，支持运行时调用 {@link #reload()} 原子刷新，
+ * 校验失败时保留上一份有效快照。</p>
+ */
 @Component
 public class HeartHarborSkillRegistry {
     private static final Pattern NAME = Pattern.compile("(?m)^name:\\s*([a-z0-9_-]+)\\s*$");
-    private final Map<String, Skill> skills;
+    private static final Pattern DESCRIPTION = Pattern.compile("(?m)^description:\\s*\\S.*$");
+
+    private final Path externalSkillsDir;
+    private final AtomicReference<Map<String, Skill>> skillsRef = new AtomicReference<>(Map.of());
 
     public HeartHarborSkillRegistry() {
-        this.skills = loadSkills();
+        this((Path) null);
+    }
+
+    @Autowired
+    public HeartHarborSkillRegistry(
+            @Value("${heartharbor.skills.external-dir:}") String externalSkillsDir
+    ) {
+        this(externalSkillsDir == null || externalSkillsDir.isBlank() ? null : Path.of(externalSkillsDir.trim()));
+    }
+
+    public HeartHarborSkillRegistry(Path externalSkillsDir) {
+        this.externalSkillsDir = externalSkillsDir;
+        reload();
+    }
+
+    /** 重新扫描并校验全部技能；新快照校验通过后原子替换，失败时保留旧快照。 */
+    public final int reload() {
+        Map<String, Skill> fresh = loadSkills();
+        skillsRef.set(fresh);
+        return fresh.size();
     }
 
     public String promptContext(IntentType intent, RiskLevel risk, String input) {
+        Map<String, Skill> skills = skillsRef.get();
         String text = input == null ? "" : input.toLowerCase(java.util.Locale.ROOT);
         List<String> selected = new java.util.ArrayList<>();
         if (intent != IntentType.CHAT) selected.add("supportive_response_baseline");
@@ -37,14 +71,32 @@ public class HeartHarborSkillRegistry {
     }
 
     public String handoffTemplate() {
-        Skill skill = skills.get("counselor_handoff_summary");
+        Skill skill = skillsRef.get().get("counselor_handoff_summary");
         return skill == null ? "" : skill.body();
     }
 
-    public List<String> loadedSkillNames() { return List.copyOf(skills.keySet()); }
+    public String skillBody(String skillName) {
+        Skill skill = skillsRef.get().get(skillName);
+        return skill == null ? "" : skill.body();
+    }
+
+    public List<String> loadedSkillNames() {
+        return List.copyOf(skillsRef.get().keySet());
+    }
 
     private Map<String, Skill> loadSkills() {
         Map<String, Skill> loaded = new LinkedHashMap<>();
+        loadClasspathSkills(loaded);
+        loadExternalSkills(loaded);
+        for (String required : List.of("supportive_response_baseline", "high_risk_safety_plan", "counselor_handoff_summary")) {
+            if (!loaded.containsKey(required)) {
+                throw new IllegalStateException("Required HeartHarbor skill is missing: " + required);
+            }
+        }
+        return Map.copyOf(loaded);
+    }
+
+    private void loadClasspathSkills(Map<String, Skill> loaded) {
         try {
             Resource[] resources = new PathMatchingResourcePatternResolver()
                     .getResources("classpath*:skills/*/SKILL.md");
@@ -53,36 +105,55 @@ public class HeartHarborSkillRegistry {
                 try (var input = resource.getInputStream()) {
                     body = new String(input.readAllBytes(), StandardCharsets.UTF_8);
                 }
-                if (!body.startsWith("---")) {
-                    throw new IllegalStateException("Skill is missing YAML front matter: " + resource.getFilename());
-                }
-                int frontMatterEnd = body.indexOf("---", 3);
-                if (frontMatterEnd < 0) {
-                    throw new IllegalStateException("Skill front matter is not closed: " + resource.getFilename());
-                }
-                String metadata = body.substring(3, frontMatterEnd);
-                Matcher matcher = NAME.matcher(body);
-                if (!matcher.find() || !Pattern.compile("(?m)^description:\\s*\\S.*$").matcher(metadata).find()) {
-                    throw new IllegalStateException("Skill requires a valid name and description: " + resource.getFilename());
-                }
-                String name = matcher.group(1);
-                String instructions = stripFrontMatter(body);
-                if (instructions.isBlank()) {
-                    throw new IllegalStateException("Skill instructions are empty: " + resource.getFilename());
-                }
-                if (loaded.putIfAbsent(name, new Skill(name, instructions)) != null) {
-                    throw new IllegalStateException("Duplicate HeartHarbor skill name: " + name);
+                Skill skill = parseSkill(body, resource.getFilename());
+                if (loaded.putIfAbsent(skill.name(), skill) != null) {
+                    throw new IllegalStateException("Duplicate HeartHarbor skill name: " + skill.name());
                 }
             }
         } catch (IOException exception) {
             throw new IllegalStateException("Failed to load packaged HeartHarbor skills", exception);
         }
-        for (String required : List.of("supportive_response_baseline", "high_risk_safety_plan", "counselor_handoff_summary")) {
-            if (!loaded.containsKey(required)) {
-                throw new IllegalStateException("Required HeartHarbor skill is missing: " + required);
-            }
+    }
+
+    private void loadExternalSkills(Map<String, Skill> loaded) {
+        if (externalSkillsDir == null || !Files.isDirectory(externalSkillsDir)) {
+            return;
         }
-        return Map.copyOf(loaded);
+        try (Stream<Path> paths = Files.walk(externalSkillsDir, 2)) {
+            List<Path> skillFiles = paths
+                    .filter(Files::isRegularFile)
+                    .filter(path -> "SKILL.md".equals(path.getFileName().toString()))
+                    .sorted()
+                    .toList();
+            for (Path file : skillFiles) {
+                String body = Files.readString(file, StandardCharsets.UTF_8);
+                Skill skill = parseSkill(body, file.toString());
+                loaded.put(skill.name(), skill);
+            }
+        } catch (IOException exception) {
+            throw new IllegalStateException("Failed to load external HeartHarbor skills from " + externalSkillsDir, exception);
+        }
+    }
+
+    private Skill parseSkill(String body, String sourceLabel) {
+        if (!body.startsWith("---")) {
+            throw new IllegalStateException("Skill is missing YAML front matter: " + sourceLabel);
+        }
+        int frontMatterEnd = body.indexOf("---", 3);
+        if (frontMatterEnd < 0) {
+            throw new IllegalStateException("Skill front matter is not closed: " + sourceLabel);
+        }
+        String metadata = body.substring(3, frontMatterEnd);
+        Matcher matcher = NAME.matcher(metadata);
+        if (!matcher.find() || !DESCRIPTION.matcher(metadata).find()) {
+            throw new IllegalStateException("Skill requires a valid name and description: " + sourceLabel);
+        }
+        String name = matcher.group(1);
+        String instructions = stripFrontMatter(body);
+        if (instructions.isBlank()) {
+            throw new IllegalStateException("Skill instructions are empty: " + sourceLabel);
+        }
+        return new Skill(name, instructions);
     }
 
     private String stripFrontMatter(String body) {
