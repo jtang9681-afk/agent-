@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/heartharbor?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      # Shared schema: Java must never update the existing Python tables.
+      naming:
+        physical-strategy: com.heartharbor.agent.config.JavaTableNamingStrategy
+      ddl-auto: validate
+  h2:
+    console:
+      enabled: false
+
+heartharbor:
+  knowledge:
+    chroma-collection: ${CHROMA_COLLECTION:heartharbor_java_knowledge}
+  memory:
+    chroma-collection: ${MEMORY_CHROMA_COLLECTION:heartharbor_java_user_memory}
